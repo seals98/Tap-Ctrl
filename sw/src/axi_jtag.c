@@ -61,3 +61,22 @@ int jtag_scan_dr(UINTPTR base, u32 nbits, u32 tdi, u32 *tdo)
 
     return (rc != JTAG_OK) ? rc : shift_and_exit(base, nbits, tdi, tdo);
 }
+
+int jtag_scan_dr_buf(UINTPTR base, u32 nbits, const u32 *tdi, u32 *tdo)
+{
+    int rc = jtag_shift(base, 3, 0x1, 0, NULL);     /* Idle -> Shift-DR */
+
+    while (rc == JTAG_OK && nbits > 0) {
+        u32 n = (nbits > 32) ? 32 : nbits;
+        /* 전체의 마지막 비트에서만 TMS=1. 그 전에는 Shift-DR 에 머문다. */
+        u32 tms = (nbits == n) ? 1U << (n - 1) : 0;
+
+        rc = jtag_shift(base, n, tms, *tdi++, tdo);
+        if (tdo != NULL)
+            tdo++;
+        nbits -= n;
+    }
+
+    /* Exit1-DR -> Update-DR -> Idle */
+    return (rc != JTAG_OK) ? rc : jtag_shift(base, 2, 0x1, 0, NULL);
+}

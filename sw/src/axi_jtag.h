@@ -24,4 +24,7 @@ int jtag_reset(UINTPTR base);
 int jtag_scan_ir(UINTPTR base, u32 nbits, u32 tdi, u32 *tdo);
 int jtag_scan_dr(UINTPTR base, u32 nbits, u32 tdi, u32 *tdo);
 
+/* 32비트보다 긴 DR 스캔. nbits >= 1, 배열은 word0 의 bit0 부터 전송한다. */
+int jtag_scan_dr_buf(UINTPTR base, u32 nbits, const u32 *tdi, u32 *tdo);
+
 #endif
