@@ -2,6 +2,7 @@
  * PC 시뮬레이션: AXI to JTAG Converter 레지스터 + 가상 타깃 TAP 1개.
  * 환경변수 JTAG_TRACE=1 이면 TCK 마다 TAP 상태를 출력한다.
  * 환경변수 SCAN_FAULT=chain|logic 이면 스캔 체인에 고장을 주입한다.
+ * 환경변수 SCAN_PINS=1 이면 TAP 대신 스캔 핀이 직접 연결된 타깃이 된다.
  * AMD IP 의 정확한 모델이 아니라 드라이버의 시퀀스를 확인하기 위한 것이다.
  */
 #include <stdio.h>
@@ -74,6 +75,13 @@ static u32 tck(u32 tms, u32 tdi)
     int from = state;
     int dr_len = (ir == IR_IDCODE) ? 32 : 1;     /* 그 외 명령은 BYPASS */
     u32 tdo = 0;
+
+    if (getenv("SCAN_PINS")) {                   /* TMS = scan_en */
+        if (tms) return scan_shift(tdi);
+        tdo = ff[0];
+        scan_capture();
+        return tdo;
+    }
 
     switch (state) {
     case CDR:  if (ir == IR_SCAN) scan_capture();

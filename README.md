@@ -31,6 +31,9 @@ make scan-fault   # 고장을 주입해 검출되는지 확인
    Vivado Address Editor 의 주소로 정의한다.
 3. 레지스터 오프셋을 PG437 과 대조한다. (OpenOCD `xlnx_axi_xvc` 드라이버를 기준으로 작성했다.)
 
+스캔 핀이 직접 나와 있는 SoC 는 `SCAN_VIA_PINS` (기본값), TAP 의 DR 로 연결된 SoC 는
+`SCAN_VIA_JTAG_DR` 을 쓴다. 핀 연결은 TCK=scan_clk, TMS=scan_en, TDI=scan_in, TDO=scan_out.
+
 스캔 체인 예제는 `sw/src/axi_jtag.*` 와 `sw/scan/` 을 추가한다. `main()` 이 겹치므로
 `sw/src/main.c` 는 제외한다. `main_scan.c` 의 IR 길이, 명령, 체인 길이, 벡터는 가상
 타깃용이므로 실제 SoC 의 값으로 바꿔야 한다.

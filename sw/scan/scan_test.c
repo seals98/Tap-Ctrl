@@ -12,9 +12,41 @@ static u32 get_bit(const u32 *buf, u32 n)
     return (buf[n / 32U] >> (n % 32U)) & 1U;
 }
 
+/* 캡처 1 클럭 (scan_en=0) 후 nbits 시프트 (scan_en=1) */
+static int pins_xfer(UINTPTR base, u32 nbits, const u32 *tdi, u32 *tdo)
+{
+    int rc = jtag_shift(base, 1, 0, 0, NULL);
+
+    while (rc == JTAG_OK && nbits > 0) {
+        u32 n = (nbits > 32) ? 32 : nbits;
+
+        rc = jtag_shift(base, n, 0xFFFFFFFFU, *tdi++, tdo++);
+        nbits -= n;
+    }
+    return rc;
+}
+
+/* 두 방식 모두 "캡처 1회 + nbits 시프트" 이므로 검사 코드는 공통이다. */
+static int scan_xfer(const scan_chain_t *c, u32 nbits, const u32 *tdi, u32 *tdo)
+{
+    return (c->access == SCAN_VIA_PINS)
+               ? pins_xfer(c->base, nbits, tdi, tdo)
+               : jtag_scan_dr_buf(c->base, nbits, tdi, tdo);
+}
+
+int scan_release(const scan_chain_t *c)
+{
+    return (c->access == SCAN_VIA_PINS) ? JTAG_OK : jtag_reset(c->base);
+}
+
 int scan_select(const scan_chain_t *c)
 {
-    int rc = jtag_reset(c->base);
+    int rc;
+
+    if (c->access == SCAN_VIA_PINS)
+        return JTAG_OK;
+
+    rc = jtag_reset(c->base);
 
     return (rc != JTAG_OK) ? rc
                            : jtag_scan_ir(c->base, c->ir_len, c->ir_scan, NULL);
@@ -33,7 +65,7 @@ int scan_measure_length(const scan_chain_t *c, u32 *len)
         tx[i] = 0;
     tx[SCAN_MAX_LEN / 32U] = 1U << (SCAN_MAX_LEN % 32U);
 
-    rc = jtag_scan_dr_buf(c->base, 2U * SCAN_MAX_LEN + 1U, tx, rx);
+    rc = scan_xfer(c, 2U * SCAN_MAX_LEN + 1U, tx, rx);
     if (rc != JTAG_OK)
         return rc;
 
@@ -49,7 +81,7 @@ int scan_measure_length(const scan_chain_t *c, u32 *len)
 
 /*
  * 0011 반복은 0->0, 0->1, 1->1, 1->0 천이를 모두 만든다.
- * DR 스캔을 나누면 Capture-DR 이 체인을 덮어쓰므로, 한 번의 스캔으로
+ * 스캔을 나누면 그 사이의 캡처가 체인을 덮어쓰므로, 한 번의 스캔으로
  * 2*L 비트를 연속 시프트하고 L 비트 늦게 나온 값을 비교한다.
  */
 int scan_flush_test(const scan_chain_t *c, u32 *fail_bit)
@@ -61,7 +93,7 @@ int scan_flush_test(const scan_chain_t *c, u32 *fail_bit)
     for (i = 0; i < SCAN_WORDS(2U * len); i++)
         tx[i] = 0xCCCCCCCCU;
 
-    rc = jtag_scan_dr_buf(c->base, 2U * len, tx, rx);
+    rc = scan_xfer(c, 2U * len, tx, rx);
     if (rc != JTAG_OK)
         return rc;
 
@@ -75,7 +107,7 @@ int scan_flush_test(const scan_chain_t *c, u32 *fail_bit)
 }
 
 /*
- * DR 스캔 1회 = Capture-DR (이전 패턴의 응답 캡처) + Shift-DR (응답 읽기).
+ * 스캔 1회 = 캡처 (이전 패턴의 응답) + 시프트 (응답 읽기).
  * 응답을 읽으면서 다음 패턴을 동시에 넣으므로 스캔은 num_vec + 1 회이다.
  *
  *   스캔 0 : 넣기 = vec[0]   읽기 = 버림
@@ -90,7 +122,7 @@ int scan_capture_test(const scan_chain_t *c, const scan_vector_t *vec,
 
     for (s = 0; s <= num_vec; s++) {
         const u32 *load = vec[(s < num_vec) ? s : num_vec - 1U].load;
-        int rc = jtag_scan_dr_buf(c->base, c->chain_len, load, rx);
+        int rc = scan_xfer(c, c->chain_len, load, rx);
 
         if (rc != JTAG_OK)
             return rc;

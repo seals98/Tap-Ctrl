@@ -1,5 +1,5 @@
 /*
- * MicroBlaze 베어메탈 예제: JTAG 으로 SoC 스캔 체인 검증
+ * MicroBlaze 베어메탈 예제: SoC 스캔 체인 검증
  *   검사 1) 체인 길이   검사 2) 체인 flush   검사 3) 캡처 (조합 논리)
  *
  * 주의: 스캔은 SoC 플립플롭의 값을 덮어쓴다. 정상 동작 중에 실행하지 말고,
@@ -18,8 +18,13 @@
 #endif
 
 /* ---- 아래 값은 가상 타깃용이다. 실제 SoC 의 값으로 반드시 바꿀 것 ---- */
+#ifndef SCAN_ACCESS
+#define SCAN_ACCESS SCAN_VIA_PINS       /* 또는 SCAN_VIA_JTAG_DR */
+#endif
+
 static const scan_chain_t chain = {
-    .base = AXI_JTAG_BASEADDR, .ir_len = 6, .ir_scan = 0x02, .chain_len = 40,
+    .base = AXI_JTAG_BASEADDR, .access = SCAN_ACCESS,
+    .ir_len = 6, .ir_scan = 0x02, .chain_len = 40,
 };
 
 /*
@@ -86,7 +91,7 @@ int main(void)
 
     xil_printf("\r\n== SoC scan chain test ==\r\n");
     rc = run_tests();
-    (void)jtag_reset(chain.base);       /* 스캔 명령 해제 */
+    (void)scan_release(&chain);
     xil_printf("RESULT: %s\r\n", (rc == SCAN_OK) ? "PASS" : "FAIL");
     return (rc == SCAN_OK) ? 0 : 1;
 }
