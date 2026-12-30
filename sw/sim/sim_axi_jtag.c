@@ -1,0 +1,92 @@
+/*
+ * PC 시뮬레이션: AXI to JTAG Converter 레지스터 + 가상 타깃 TAP 1개.
+ * 환경변수 JTAG_TRACE=1 이면 TCK 마다 TAP 상태를 출력한다.
+ * AMD IP 의 정확한 모델이 아니라 드라이버의 시퀀스를 확인하기 위한 것이다.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include "xil_io.h"
+#include "xparameters.h"
+
+#define IR_LEN      6
+#define IR_IDCODE   0x09U
+#define IDCODE      0x1234A093U   /* 가상의 값 */
+
+enum { TLR, RTI, SDS, CDR, SHDR, E1D, PDR, E2D, UDR,
+       SIS, CIR, SHIR, E1I, PIR, E2I, UIR };
+
+static const char *const name[] = {
+    "Test-Logic-Reset", "Run-Test/Idle", "Select-DR", "Capture-DR",
+    "Shift-DR", "Exit1-DR", "Pause-DR", "Exit2-DR", "Update-DR",
+    "Select-IR", "Capture-IR", "Shift-IR", "Exit1-IR", "Pause-IR",
+    "Exit2-IR", "Update-IR" };
+
+/* next[상태][TMS] : IEEE 1149.1 TAP 상태 천이표 */
+static const int next[16][2] = {
+    [TLR]  = {RTI, TLR},   [RTI] = {RTI, SDS},  [SDS] = {CDR, SIS},
+    [CDR]  = {SHDR, E1D},  [SHDR] = {SHDR, E1D}, [E1D] = {PDR, UDR},
+    [PDR]  = {PDR, E2D},   [E2D] = {SHDR, UDR}, [UDR] = {RTI, SDS},
+    [SIS]  = {CIR, TLR},   [CIR] = {SHIR, E1I}, [SHIR] = {SHIR, E1I},
+    [E1I]  = {PIR, UIR},   [PIR] = {PIR, E2I},  [E2I] = {SHIR, UIR},
+    [UIR]  = {RTI, SDS} };
+
+static int state = PDR;           /* 전원 인가 직후의 임의 상태를 흉내 */
+static u32 ir = 0, ir_sr, dr_sr;
+static u32 reg_len, reg_tms, reg_tdi, reg_tdo;
+
+/* TCK 1 주기. TDO 를 반환한다. */
+static u32 tck(u32 tms, u32 tdi)
+{
+    int from = state;
+    int dr_len = (ir == IR_IDCODE) ? 32 : 1;     /* 그 외 명령은 BYPASS */
+    u32 tdo = 0;
+
+    switch (state) {
+    case CDR:  dr_sr = (ir == IR_IDCODE) ? IDCODE : 0; break;
+    case CIR:  ir_sr = 0x01; break;
+    case SHDR: tdo = dr_sr & 1; dr_sr = (dr_sr >> 1) | (tdi << (dr_len - 1)); break;
+    case SHIR: tdo = ir_sr & 1; ir_sr = (ir_sr >> 1) | (tdi << (IR_LEN - 1)); break;
+    }
+
+    state = next[state][tms];
+    if (state == TLR) ir = IR_IDCODE;
+    if (state == UIR) ir = ir_sr;
+
+    if (getenv("JTAG_TRACE"))
+        printf("    TMS=%u TDI=%u TDO=%u  %s -> %s\n",
+               tms, tdi, tdo, name[from], name[state]);
+    return tdo;
+}
+
+static void bad(const char *what, unsigned long v)
+{
+    fprintf(stderr, "SIM ERROR: %s 0x%lx\n", what, v);
+    exit(2);
+}
+
+void Xil_Out32(UINTPTR addr, u32 val)
+{
+    switch (addr - XPAR_AXI_JTAG_0_BASEADDR) {
+    case 0x00: reg_len = val; break;
+    case 0x04: reg_tms = val; break;
+    case 0x08: reg_tdi = val; break;
+    case 0x10:
+        if (!(val & 1)) break;
+        if (reg_len < 1 || reg_len > 32) bad("LENGTH", reg_len);
+        reg_tdo = 0;
+        for (u32 i = 0; i < reg_len; i++)
+            reg_tdo |= tck((reg_tms >> i) & 1, (reg_tdi >> i) & 1) << i;
+        break;
+    default: bad("write address", (unsigned long)addr);
+    }
+}
+
+u32 Xil_In32(UINTPTR addr)
+{
+    switch (addr - XPAR_AXI_JTAG_0_BASEADDR) {
+    case 0x0C: return reg_tdo;
+    case 0x10: return 0;          /* 즉시 완료 */
+    default: bad("read address", (unsigned long)addr);
+    }
+    return 0;
+}
